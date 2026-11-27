@@ -24,5 +24,3 @@ airflow/plugins/
 data/*.csv
 data/*.parquet
 
-# Local AI visual HTML reports
-.ai-reports/
