@@ -76,4 +76,10 @@ jobs:
           pip install pytest
 
       - name: Validate Airflow DagBag & task graph integrity
-        run: python -m pytest tests/test_dag_integrity.py -v
+        env:
+          AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+          AIRFLOW__CORE__DAGS_FOLDER: ${{ github.workspace }}/airflow/dags
+        run: |
+          airflow db migrate
+          airflow dags list
+          python -m pytest tests/test_dag_integrity.py -v

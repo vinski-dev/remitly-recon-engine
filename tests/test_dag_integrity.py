@@ -58,7 +58,7 @@ def test_airflow_dagbag_loads_cleanly_when_installed() -> None:
     assert not dagbag.import_errors, f"Airflow DagBag import errors: {dagbag.import_errors}"
     assert "remitly_daily_reconciliation" in dagbag.dags
 
-    dag = dagbag.get_dag("remitly_daily_reconciliation")
+    dag = dagbag.dags["remitly_daily_reconciliation"]
     assert dag is not None
     assert dag.catchup is False
     assert dag.max_active_runs == 1
