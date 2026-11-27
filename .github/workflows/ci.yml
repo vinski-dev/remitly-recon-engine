@@ -3,6 +3,10 @@ name: dbt & Reconciliation CI
 on:
   pull_request:
     branches: [main]
+    paths-ignore:
+      - '.ai-reports/**'
+      - 'docs/**'
+      - '*.md'
   push:
     branches: [main]
 
