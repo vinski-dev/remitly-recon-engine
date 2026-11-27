@@ -1,17 +1,27 @@
+import argparse
 import hashlib
 import json
+import logging
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
+
 import pandas as pd
 from dotenv import load_dotenv
-from sqlalchemy import create_engine, text
+from sqlalchemy import Engine, create_engine, text
+
 from ingestion.generate_remittance_data import generate_chaos_dataset
 
 load_dotenv()
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s - %(message)s",
+)
+logger = logging.getLogger(__name__)
 
-def get_db_engine():
+
+def get_db_engine() -> Engine:
     host = os.getenv("POSTGRES_HOST", "localhost")
     port = os.getenv("POSTGRES_PORT", "5432")
     db = os.getenv("POSTGRES_DB", "remitly_recon")
@@ -25,22 +35,32 @@ def compute_record_hash(row: Dict[str, Any]) -> str:
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
-def is_batch_already_loaded(engine, batch_id: str) -> bool:
+def is_batch_already_loaded(engine: Engine, batch_id: str) -> bool:
     query = text("SELECT 1 FROM raw.ingestion_batches WHERE batch_id = :batch_id AND status = 'COMPLETED'")
     with engine.connect() as conn:
         return conn.execute(query, {"batch_id": batch_id}).first() is not None
 
 
-def load_batch_idempotently(batch_id: str = "BATCH_2026_11_25_INIT") -> None:
+def load_batch_idempotently(
+    batch_id: str = "BATCH_2026_11_25_INIT",
+    base_date: str = "2026-11-16",
+    num_days: int = 10,
+    daily_base_transfers: int = 120,
+) -> None:
     engine = get_db_engine()
 
     # 1. Idempotency Guard: Skip if batch already completed
     if is_batch_already_loaded(engine, batch_id):
-        print(f"[IDEMPOTENT SKIP] Batch '{batch_id}' is already COMPLETED in raw.ingestion_batches.")
+        logger.info("[IDEMPOTENT SKIP] Batch '%s' is already COMPLETED in raw.ingestion_batches.", batch_id)
         return
 
     started_at = datetime.now(timezone.utc).replace(tzinfo=None)
-    events_df, ledger_df, malformed_rows = generate_chaos_dataset()
+    batch_date = datetime.strptime(base_date, "%Y-%m-%d").date()
+    events_df, ledger_df, malformed_rows = generate_chaos_dataset(
+        base_date=base_date,
+        num_days=num_days,
+        daily_base_transfers=daily_base_transfers,
+    )
 
     # 2. Validate & Quarantine malformed records (Dead Letter Queue pattern)
     quarantine_payloads: List[Dict[str, Any]] = []
@@ -116,7 +136,7 @@ def load_batch_idempotently(batch_id: str = "BATCH_2026_11_25_INIT") -> None:
             {
                 "batch_id": batch_id,
                 "source_system": "REMITLY_CORE_LEDGER_SIM",
-                "batch_date": started_at.date(),
+                "batch_date": batch_date,
                 "records_received": len(events_df) + len(ledger_df) + len(malformed_rows),
                 "records_loaded": len(clean_events) + len(ledger_df),
                 "records_quarantined": len(quarantine_payloads),
@@ -125,11 +145,49 @@ def load_batch_idempotently(batch_id: str = "BATCH_2026_11_25_INIT") -> None:
             },
         )
 
-    print(
-        f"[SUCCESS] Batch '{batch_id}' loaded: {len(clean_events)} events, "
-        f"{len(ledger_df)} ledger postings, {len(quarantine_payloads)} quarantined."
+    logger.info(
+        "[SUCCESS] Batch '%s' loaded: %d events, %d ledger postings, %d quarantined.",
+        batch_id,
+        len(clean_events),
+        len(ledger_df),
+        len(quarantine_payloads),
     )
 
 
+def parse_args(argv: List[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Idempotent raw remittance & ledger batch loader.")
+    parser.add_argument(
+        "--batch-id",
+        type=str,
+        default="BATCH_2026_11_25_INIT",
+        help="Deterministic batch identifier (e.g., BATCH_{{ ds_nodash }}).",
+    )
+    parser.add_argument(
+        "--base-date",
+        type=str,
+        default="2026-11-16",
+        help="Logical UTC date (YYYY-MM-DD) for deterministic batch generation.",
+    )
+    parser.add_argument(
+        "--num-days",
+        type=int,
+        default=10,
+        help="Number of days to generate starting from base-date.",
+    )
+    parser.add_argument(
+        "--daily-base-transfers",
+        type=int,
+        default=120,
+        help="Daily baseline transfer count per corridor.",
+    )
+    return parser.parse_args(argv)
+
+
 if __name__ == "__main__":
-    load_batch_idempotently()
+    cli_args = parse_args()
+    load_batch_idempotently(
+        batch_id=cli_args.batch_id,
+        base_date=cli_args.base_date,
+        num_days=cli_args.num_days,
+        daily_base_transfers=cli_args.daily_base_transfers,
+    )

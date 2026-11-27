@@ -40,17 +40,13 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Run Python unit & DAG static governance tests
+        run: python -m pytest tests/ -v
+
       - name: Configure dbt profile & initialize warehouse schemas
         run: |
           cp dbt_project/profiles.yml.example dbt_project/profiles.yml
-          python - <<'PY'
-          from pathlib import Path
-          from sqlalchemy import create_engine, text
-          eng = create_engine("postgresql+psycopg2://recon_admin:change_me_local_dev@localhost:5432/remitly_recon")
-          for ddl in ["sql/ddl/01_init_schemas_and_roles.sql", "sql/ddl/02_raw_tables.sql"]:
-              with eng.begin() as conn:
-                  conn.execute(text(Path(ddl).read_text(encoding="utf-8")))
-          PY
+          python -m sql.bootstrap_warehouse
           python -m ingestion.load_raw_batches
 
       - name: Run SQLFluff linter
@@ -63,3 +59,21 @@ jobs:
           dbt compile
           dbt run
           dbt test --exclude assert_settled_parity
+
+  validate-airflow-dag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Apache Airflow with official constraints
+        run: |
+          pip install "apache-airflow==2.10.5" \
+            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.11.txt"
+          pip install pytest
+
+      - name: Validate Airflow DagBag & task graph integrity
+        run: python -m pytest tests/test_dag_integrity.py -v
