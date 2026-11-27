@@ -1,0 +1,31 @@
+version: 2
+
+models:
+  - name: stg_payment_events
+    description: "Deduplicated payment webhook event log (1 row per unique event_id)."
+    columns:
+      - name: event_id
+        tests:
+          - unique
+          - not_null
+      - name: transfer_id
+        tests:
+          - not_null
+      - name: status
+        tests:
+          - accepted_values:
+              arguments:
+                values: ["initiated", "completed", "reversed", "failed"]
+
+  - name: stg_ledger_postings
+    description: "Deduplicated double-entry accounting ledger postings (1 row per ledger_entry_id)."
+    columns:
+      - name: ledger_entry_id
+        tests:
+          - unique
+          - not_null
+      - name: dc_flag
+        tests:
+          - accepted_values:
+              arguments:
+                values: ["D", "C"]

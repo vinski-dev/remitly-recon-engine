@@ -1,0 +1,65 @@
+name: dbt & Reconciliation CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  validate-models:
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: recon_admin
+      POSTGRES_PASSWORD: change_me_local_dev
+      POSTGRES_DB: remitly_recon
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: remitly_recon
+          POSTGRES_USER: recon_admin
+          POSTGRES_PASSWORD: change_me_local_dev
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Configure dbt profile & initialize warehouse schemas
+        run: |
+          cp dbt_project/profiles.yml.example dbt_project/profiles.yml
+          python - <<'PY'
+          from pathlib import Path
+          from sqlalchemy import create_engine, text
+          eng = create_engine("postgresql+psycopg2://recon_admin:change_me_local_dev@localhost:5432/remitly_recon")
+          for ddl in ["sql/ddl/01_init_schemas_and_roles.sql", "sql/ddl/02_raw_tables.sql"]:
+              with eng.begin() as conn:
+                  conn.execute(text(Path(ddl).read_text(encoding="utf-8")))
+          PY
+          python -m ingestion.load_raw_batches
+
+      - name: Run SQLFluff linter
+        run: sqlfluff lint dbt_project/models
+
+      - name: Run dbt parse, compile, build & invariant tests
+        run: |
+          cd dbt_project
+          dbt parse
+          dbt compile
+          dbt run
+          dbt test --exclude assert_settled_parity

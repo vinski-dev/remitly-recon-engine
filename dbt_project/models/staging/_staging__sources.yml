@@ -1,0 +1,25 @@
+version: 2
+
+sources:
+  - name: raw_remittance
+    database: remitly_recon
+    schema: raw
+    tables:
+      - name: payment_events
+        description: "Append-only raw webhook events with duplicates and out-of-order arrivals."
+        columns:
+          - name: event_id
+            tests:
+              - not_null
+          - name: transfer_id
+            tests:
+              - not_null
+      - name: ledger_postings
+        description: "Append-only double-entry debit/credit accounting lines."
+        columns:
+          - name: ledger_entry_id
+            tests:
+              - not_null
+          - name: transfer_id
+            tests:
+              - not_null

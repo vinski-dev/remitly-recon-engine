@@ -1,0 +1,160 @@
+version: 2
+
+models:
+  - name: fct_transfers
+    description: "Accumulating snapshot fact table at the transfer_id grain."
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: transfer_id
+        data_type: varchar(64)
+        tests:
+          - unique
+          - not_null
+      - name: sender_id_hash
+        data_type: text
+        tests:
+          - not_null
+      - name: recipient_account_hash
+        data_type: text
+        tests:
+          - not_null
+      - name: corridor
+        data_type: varchar(16)
+        tests:
+          - not_null
+      - name: payout_partner_id
+        data_type: varchar(32)
+        tests:
+          - not_null
+      - name: current_status
+        data_type: text
+        tests:
+          - not_null
+      - name: send_currency
+        data_type: character(3)
+        tests:
+          - not_null
+      - name: receive_currency
+        data_type: character(3)
+        tests:
+          - not_null
+      - name: send_amount_usd
+        data_type: numeric(14, 2)
+        tests:
+          - not_null
+      - name: fee_amount_usd
+        data_type: numeric(10, 2)
+        tests:
+          - not_null
+      - name: fx_rate_applied
+        data_type: numeric(14, 6)
+        tests:
+          - not_null
+      - name: initiated_at_utc
+        data_type: timestamp without time zone
+      - name: settled_at_utc
+        data_type: timestamp without time zone
+      - name: reversed_at_utc
+        data_type: timestamp without time zone
+      - name: failed_at_utc
+        data_type: timestamp without time zone
+      - name: reporting_date_utc
+        data_type: date
+      - name: settlement_duration_minutes
+        data_type: numeric
+      - name: is_first_settled_transfer
+        data_type: boolean
+        tests:
+          - not_null
+      - name: latest_loaded_at_utc
+        data_type: timestamp without time zone
+        tests:
+          - not_null
+      - name: _batch_id
+        data_type: varchar(64)
+        tests:
+          - not_null
+
+  - name: fct_ledger_entries
+    description: "Immutable double-entry accounting ledger at ledger_entry_id grain."
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: ledger_entry_id
+        data_type: varchar(64)
+        tests:
+          - unique
+          - not_null
+      - name: transfer_id
+        data_type: varchar(64)
+        tests:
+          - not_null
+      - name: corridor
+        data_type: varchar(16)
+        tests:
+          - not_null
+      - name: payout_partner_id
+        data_type: varchar(32)
+        tests:
+          - not_null
+      - name: entry_type
+        data_type: text
+        tests:
+          - not_null
+      - name: account_code
+        data_type: varchar(32)
+        tests:
+          - not_null
+      - name: dc_flag
+        data_type: text
+        tests:
+          - not_null
+      - name: currency
+        data_type: character(3)
+        tests:
+          - not_null
+      - name: amount_usd
+        data_type: numeric(14, 2)
+        tests:
+          - not_null
+      - name: signed_amount_usd
+        data_type: numeric
+        tests:
+          - not_null
+      - name: posted_at_utc
+        data_type: timestamp without time zone
+        tests:
+          - not_null
+      - name: posting_date_utc
+        data_type: date
+        tests:
+          - not_null
+      - name: _loaded_at
+        data_type: timestamp without time zone
+        tests:
+          - not_null
+      - name: _batch_id
+        data_type: varchar(64)
+        tests:
+          - not_null
+
+  - name: mart_corridor_daily_health
+    description: "Daily corridor volume and rolling 7-day spike detection."
+    columns:
+      - name: corridor
+        tests:
+          - not_null
+      - name: settled_date_utc
+        tests:
+          - not_null
+
+  - name: audit_recon_breaks
+    description: "Actionable discrepancy queue for Tier-1/Tier-2 reconciliation breaks."
+    columns:
+      - name: transfer_id
+        tests:
+          - unique
+          - not_null

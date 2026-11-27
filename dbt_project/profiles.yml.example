@@ -1,0 +1,12 @@
+remitly_recon:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('POSTGRES_HOST', 'localhost') }}"
+      user: "{{ env_var('POSTGRES_USER', 'recon_admin') }}"
+      password: "{{ env_var('POSTGRES_PASSWORD', 'change_me_local_dev') }}"
+      port: 5432
+      dbname: "{{ env_var('POSTGRES_DB', 'remitly_recon') }}"
+      schema: analytics
+      threads: 4
