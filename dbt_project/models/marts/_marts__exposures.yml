@@ -1,0 +1,39 @@
+version: 2
+
+exposures:
+  - name: powerbi_executive_recon_report
+    label: "Power BI Executive Remittance & Reconciliation Report"
+    type: dashboard
+    maturity: high
+    url: "https://app.powerbi.com/groups/me/reports/remitly-recon-engine"
+    description: >
+      Enterprise Power BI Desktop / Service semantic model and 3-page report
+      connected to the PostgreSQL marts schema via the sandboxed recon_agent_readonly role.
+      Surfaces daily corridor volume, 7-day rolling holiday surge alerts, Tier-1 critical
+      partner under-posting exposure, Tier-2 UTC cutoff shifts, and double-entry ledger zero-sum parity.
+    depends_on:
+      - ref('fct_transfers')
+      - ref('fct_ledger_entries')
+      - ref('audit_recon_breaks')
+      - ref('mart_corridor_daily_health')
+    owner:
+      name: "FinTech Data Platform & Analytics Engineering"
+      email: "data-platform-recon@example.com"
+
+  - name: streamlit_recon_triage_app
+    label: "Streamlit Operational Health & Break Triage Console"
+    type: application
+    maturity: high
+    url: "http://localhost:8501"
+    description: >
+      Real-time operational Streamlit application (dashboard/app.py) querying marts
+      and Dead Letter Queue quarantine records via recon_agent_readonly for daily
+      break triage and incident investigation.
+    depends_on:
+      - ref('fct_transfers')
+      - ref('fct_ledger_entries')
+      - ref('audit_recon_breaks')
+      - ref('mart_corridor_daily_health')
+    owner:
+      name: "FinTech Data Platform & Analytics Engineering"
+      email: "data-platform-recon@example.com"

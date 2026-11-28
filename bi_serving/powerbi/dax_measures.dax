@@ -1,0 +1,144 @@
+// ============================================================================
+// REMITLY RECONCILIATION ENGINE — PRODUCTION DAX MEASURES CATALOG
+// Target Schema: PostgreSQL `marts` (connected as `recon_agent_readonly`)
+// Tables: fct_transfers, fct_ledger_entries, audit_recon_breaks, mart_corridor_daily_health
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 1. EXECUTIVE VOLUME & REVENUE KPIs (marts.fct_transfers)
+// ----------------------------------------------------------------------------
+
+Total Transfers =
+COUNTROWS ( 'marts fct_transfers' )
+
+Settled Transfer Count =
+CALCULATE (
+    COUNTROWS ( 'marts fct_transfers' ),
+    'marts fct_transfers'[current_status] = "completed"
+)
+
+Reversed Transfer Count =
+CALCULATE (
+    COUNTROWS ( 'marts fct_transfers' ),
+    'marts fct_transfers'[current_status] = "reversed"
+)
+
+Total Settled Volume (USD) =
+CALCULATE (
+    SUM ( 'marts fct_transfers'[send_amount_usd] ),
+    'marts fct_transfers'[current_status] = "completed"
+)
+
+Total Fee Revenue (USD) =
+CALCULATE (
+    SUM ( 'marts fct_transfers'[fee_amount_usd] ),
+    'marts fct_transfers'[current_status] = "completed"
+)
+
+Avg Settlement Duration (Mins) =
+CALCULATE (
+    AVERAGE ( 'marts fct_transfers'[settlement_duration_minutes] ),
+    'marts fct_transfers'[current_status] = "completed"
+)
+
+First-Time Settled Senders =
+CALCULATE (
+    COUNTROWS ( 'marts fct_transfers' ),
+    'marts fct_transfers'[is_first_settled_transfer] = TRUE ()
+)
+
+First-Time Sender Share % =
+DIVIDE (
+    [First-Time Settled Senders],
+    [Settled Transfer Count],
+    0
+)
+
+
+// ----------------------------------------------------------------------------
+// 2. TIER-1 & TIER-2 RECONCILIATION BREAK KPIs (marts.audit_recon_breaks)
+// ----------------------------------------------------------------------------
+
+Total Break Count =
+COUNTROWS ( 'marts audit_recon_breaks' )
+
+Tier-1 Critical Break Count =
+CALCULATE (
+    COUNTROWS ( 'marts audit_recon_breaks' ),
+    'marts audit_recon_breaks'[severity_tier] = "TIER_1_CRITICAL_BREAK"
+)
+
+Tier-2 Timing Shift Count =
+CALCULATE (
+    COUNTROWS ( 'marts audit_recon_breaks' ),
+    'marts audit_recon_breaks'[severity_tier] = "TIER_2_TIMING_EXPLAINED"
+)
+
+Tier-1 Variance Exposure (USD) =
+CALCULATE (
+    SUM ( 'marts audit_recon_breaks'[principal_variance_usd] ),
+    'marts audit_recon_breaks'[severity_tier] = "TIER_1_CRITICAL_BREAK"
+)
+
+Abs Tier-1 Variance Exposure (USD) =
+CALCULATE (
+    SUMX (
+        'marts audit_recon_breaks',
+        ABS ( 'marts audit_recon_breaks'[principal_variance_usd] )
+    ),
+    'marts audit_recon_breaks'[severity_tier] = "TIER_1_CRITICAL_BREAK"
+)
+
+Net Reconciliation Match Rate % =
+VAR TotalTx = [Total Transfers]
+VAR CriticalBreaks = [Tier-1 Critical Break Count]
+RETURN
+    DIVIDE ( TotalTx - CriticalBreaks, TotalTx, 1 )
+
+Accounting Close Status =
+IF (
+    [Tier-1 Critical Break Count] > 0,
+    "BLOCKED — TIER-1 VARIANCE DETECTED",
+    "READY FOR ACCOUNTING CLOSE"
+)
+
+
+// ----------------------------------------------------------------------------
+// 3. DOUBLE-ENTRY LEDGER ZERO-SUM INVARIANT (marts.fct_ledger_entries)
+// ----------------------------------------------------------------------------
+
+Ledger Net Signed Balance (USD) =
+SUM ( 'marts fct_ledger_entries'[signed_amount_usd] )
+
+Total Cash Clearing Principal (USD) =
+CALCULATE (
+    SUM ( 'marts fct_ledger_entries'[signed_amount_usd] ),
+    'marts fct_ledger_entries'[account_code] = "1010_CASH_CLEARING"
+)
+
+Total Partner Payable Liability (USD) =
+CALCULATE (
+    ABS ( SUM ( 'marts fct_ledger_entries'[signed_amount_usd] ) ),
+    'marts fct_ledger_entries'[account_code] = "2010_PARTNER_PAYABLE"
+)
+
+Ledger Zero-Sum Health Status =
+IF (
+    ABS ( [Ledger Net Signed Balance (USD)] ) < 0.01,
+    "BALANCED ($0.00 DRIFT)",
+    "OUT OF BALANCE — INVESTIGATE"
+)
+
+
+// ----------------------------------------------------------------------------
+// 4. CORRIDOR HEALTH & 7-DAY SPIKE MONITORING (marts.mart_corridor_daily_health)
+// ----------------------------------------------------------------------------
+
+Max Corridor Spike Ratio =
+MAX ( 'marts mart_corridor_daily_health'[volume_spike_ratio] )
+
+Corridor Volume Spike Alert Days =
+CALCULATE (
+    COUNTROWS ( 'marts mart_corridor_daily_health' ),
+    'marts mart_corridor_daily_health'[is_volume_spike_alert] = TRUE ()
+)

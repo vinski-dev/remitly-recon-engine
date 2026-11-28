@@ -2,7 +2,7 @@
 
 [![dbt & Reconciliation CI](https://github.com/vinski-dev/remitly-recon-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/vinski-dev/remitly-recon-engine/actions/workflows/ci.yml)
 
-End-to-end cross-border payment lifecycle and double-entry accounting ledger reconciliation platform built with **PostgreSQL 16**, **dbt Core**, **Python 3.11**, **Apache Airflow 2.10**, and **Streamlit**.
+End-to-end cross-border payment lifecycle and double-entry accounting ledger reconciliation platform built with **PostgreSQL 16**, **dbt Core**, **Python 3.11**, **Apache Airflow 2.10**, **Streamlit**, and a **Power BI Serving Layer**.
 
 ---
 
@@ -13,7 +13,7 @@ End-to-end cross-border payment lifecycle and double-entry accounting ledger rec
 - **Multi-Grain dbt Medallion Modeling:** Clean separation across `staging` (deduplicated views), `intermediate` (lifecycle state machine & pre-aggregated `FULL OUTER JOIN` reconciliation spine), and `marts` (enforced model contracts on Kimball facts & break triage tables).
 - **Tiered Data Quality & Accounting Gates:** Distinguishes blocking **Tier-1** accounting invariants (`debit - credit = $0.00` zero-sum balance and enforced mart schema contracts) from **Tier-1** settlement parity warnings (`assert_settled_parity` at `$0.01` penny-level precision) and **Tier-2** operational alerts (UTC cutoff shifts and `>2.5x` 7-day rolling corridor volume spikes).
 - **Thin Apache Airflow Orchestration & Automated Triage Digest:** Containerized `LocalExecutor` stack (`docker-compose.yml`) with an isolated dbt virtualenv (`/opt/airflow/recon_venv`), deterministic `{{ ds }}` / `{{ ds_nodash }}` backfill macros, staging fail-fast gates, and downstream read-only break triage digest emission (`ai_triage_agent/triage_agent.py` via `TriggerRule.ALL_SUCCESS`).
-- **Interactive Executive & Triage Dashboard:** Real-time Streamlit app (`dashboard/app.py`) querying via read-only credentials to surface settled volume KPIs, rolling 7-day corridor spike detection, and filterable Tier-1/Tier-2 discrepancy queues.
+- **Dual Serving Layer (Power BI Desktop & Streamlit):** Formal dbt BI exposures (`_marts__exposures.yml`), a one-click Power BI `.pbids` PostgreSQL connector, production DAX measures catalog (`bi_serving/powerbi/dax_measures.dax`), and a real-time Streamlit triage console (`dashboard/app.py`) — all querying strictly via the read-only `recon_agent_readonly` role.
 - **AI Governance & Repo-Scoped Diagnostic Skills:** Governed by `GEMINI.md` (`RECON_AGENT_READONLY` execution, strict PII masking, and `[high]`/`[med]`/`[guess]` evidence tagging) with 5 repo-scoped skills under `.gemini/skills/` (`profile`, `contract`, `quality`, `reconcile`, `pr-review`) generating self-contained visual HTML diagnostics in `.ai-reports/`.
 
 ---
@@ -41,6 +41,10 @@ flowchart LR
     FCT_TX --> HEALTH["marts.mart_corridor_daily_health"]
 
     BREAKS --> TRIAGE["Triage Digest CLI (ai_triage_agent/triage_agent.py)"]
+    FCT_TX --> PBI["Power BI Serving Layer (.pbids + DAX)"]
+    FCT_LE --> PBI
+    BREAKS --> PBI
+    HEALTH --> PBI
     FCT_TX --> UI["Streamlit Dashboard (:8501)"]
     BREAKS --> UI
     HEALTH --> UI
@@ -142,7 +146,12 @@ dbt test --project-dir dbt_project --profiles-dir dbt_project
 python -m ai_triage_agent.triage_agent --run-date 2026-11-26 --top-n 10
 ```
 
-### 5. Launch the Streamlit Insights Dashboard
+### 5. Connect Power BI Desktop or Launch Streamlit
+- **Power BI Desktop (Serving Layer):**
+  1. Open [`bi_serving/powerbi/remitly_recon_marts.pbids`](bi_serving/powerbi/remitly_recon_marts.pbids) in Power BI Desktop and authenticate as `recon_agent_readonly` (`change_me_readonly`).
+  2. Select `marts.fct_transfers`, `marts.fct_ledger_entries`, `marts.audit_recon_breaks`, and `marts.mart_corridor_daily_health`, then paste the DAX measures from [`bi_serving/powerbi/dax_measures.dax`](bi_serving/powerbi/dax_measures.dax) (see [`bi_serving/powerbi/README.md`](bi_serving/powerbi/README.md) for the star-schema model and 3-page report spec).
+  3. *(Optional CSV Extract Fallback)*: `python -m bi_serving.export_bi_extracts --output-dir data/bi_extracts`
+- **Streamlit Triage Console:**
 ```powershell
 streamlit run dashboard\app.py --server.port 8501
 ```
@@ -162,7 +171,7 @@ docker compose up --build -d
 Run the local verification suite before opening a pull request:
 
 ```powershell
-# Python unit tests (ingestion idempotency, break triage digest CLI, Airflow DAG governance)
+# Python unit tests (ingestion idempotency, break triage digest CLI, BI serving layer, Airflow DAG governance)
 python -m pytest tests/ -v
 
 # SQLFluff dbt-templater linting
@@ -185,16 +194,18 @@ GitHub Actions (`.github/workflows/ci.yml`) runs two parallel jobs on every push
 │   ├── Dockerfile         # Airflow 2.10.5 + isolated /opt/airflow/recon_venv for dbt
 │   └── dags/              # Thin deterministic DAG (remitly_daily_reconciliation)
 ├── ai_triage_agent/       # Read-only reconciliation break triage digest CLI (triage_agent.py)
+├── bi_serving/            # Power BI .pbids connector, DAX measures catalog, star-schema guide & CSV exporter
 ├── dashboard/             # Streamlit executive & break-triage web application
-├── dbt_project/           # Staging views, intermediate reconciliation logic, enforced marts & tests
+├── dbt_project/           # Staging views, intermediate reconciliation logic, enforced marts, exposures & tests
 ├── ingestion/             # Chaos remittance generator & idempotent batch/DLQ loader
 ├── sql/                   # PostgreSQL role/schema/raw DDL & idempotent bootstrap module
-├── tests/                 # Pytest suite (ingestion idempotency, triage digest CLI, Airflow DAG integrity)
+├── tests/                 # Pytest suite (ingestion idempotency, triage digest CLI, BI serving, Airflow DAG integrity)
 └── GEMINI.md              # Project governance, database access guardrails & AI operating protocol
 ```
 
 ### Roadmap
 - [x] **Read-Only Break Triage Digest CLI (`ai_triage_agent/triage_agent.py`):** Structured Tier-1/Tier-2 variance digest wired into Airflow (`emit_break_triage_digest`) with unit test coverage (`tests/test_triage_digest.py`).
+- [x] **Power BI Serving Layer & dbt Exposures (`bi_serving/powerbi/` & `_marts__exposures.yml`):** Direct PostgreSQL `.pbids` launcher (`recon_agent_readonly`), production DAX catalog, star-schema guide, and read-only extract exporter.
 - [ ] **LLM Root-Cause Investigator & Golden Eval Harness:** Extend `ai_triage_agent/` with `golden_eval_dataset.json` benchmarking and Human-in-the-Loop approval prior to ledger adjustment entries.
 - [ ] **Batch Sequence Offset & Multi-Currency FX Normalization:** Offset simulator `txn_counter` by `base_date` across incremental runs and convert `GBP` principal via spot FX prior to USD ledger booking.
 - [ ] **Negative dbt Unit Tests:** Add synthetic failure fixtures for `assert_ledger_zero_sum` and `accepted_values` contracts.

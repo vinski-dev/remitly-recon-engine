@@ -23,4 +23,5 @@ airflow/plugins/
 .env
 data/*.csv
 data/*.parquet
+data/bi_extracts/
 
