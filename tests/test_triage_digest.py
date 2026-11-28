@@ -6,7 +6,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from ai_triage_agent.triage_agent import emit_triage_digest, main
+from ai_triage_agent.triage_agent import (
+    emit_quality_readiness_verdict,
+    emit_raw_profile_audit,
+    emit_triage_digest,
+    main,
+)
 
 
 def _mock_engine_with_rows(summary_rows: list[tuple], top_rows: list[tuple]) -> MagicMock:
@@ -85,3 +90,31 @@ def test_cli_main_invokes_emit_triage_digest() -> None:
         exit_code = main(["--run-date", "2026-11-26", "--top-n", "5"])
     assert exit_code == 0
     mock_emit.assert_called_once_with(run_date="2026-11-26", top_n=5)
+
+
+def test_emit_raw_profile_audit_computes_duplicate_retries() -> None:
+    conn = MagicMock()
+    result = MagicMock()
+    result.fetchone.return_value = (4485, 4400, 12800, 27)
+    conn.execute.return_value = result
+    engine = MagicMock()
+    engine.connect.return_value.__enter__.return_value = conn
+
+    summary = emit_raw_profile_audit(run_date="2026-11-26", engine=engine)
+    assert summary["raw_payment_events_count"] == 4485
+    assert summary["duplicate_webhook_retries"] == 85
+    assert summary["dlq_quarantine_count"] == 27
+
+
+def test_emit_quality_readiness_verdict_flags_use_with_care_on_tier1_breaks() -> None:
+    conn = MagicMock()
+    result = MagicMock()
+    result.fetchone.return_value = (19, 1, 27)
+    conn.execute.return_value = result
+    engine = MagicMock()
+    engine.connect.return_value.__enter__.return_value = conn
+
+    summary = emit_quality_readiness_verdict(run_date="2026-11-26", engine=engine)
+    assert summary["verdict"] == "USE_WITH_CARE"
+    assert summary["tier1_breaks"] == 19
+    assert summary["corridor_spike_alerts"] == 1

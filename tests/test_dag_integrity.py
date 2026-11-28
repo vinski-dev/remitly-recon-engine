@@ -69,12 +69,15 @@ def test_airflow_dagbag_loads_cleanly_when_installed() -> None:
     expected_tasks = {
         "ensure_warehouse_schemas",
         "ingest_raw_remittance_batch",
+        "profile_raw_batch_and_dlq",
         "dbt_staging_layer.dbt_run_staging",
         "dbt_staging_layer.dbt_test_staging",
         "dbt_marts_layer.dbt_run_marts",
         "tiered_quality_gates.tier1_accounting_invariants",
         "tiered_quality_gates.tier1_settled_parity_gate",
+        "audit_quality_readiness",
         "emit_break_triage_digest",
+        "refresh_powerbi_serving_extracts",
     }
     assert set(dag.task_ids) == expected_tasks
 

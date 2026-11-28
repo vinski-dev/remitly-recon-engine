@@ -7,6 +7,12 @@ Design Standards (per GEMINI.md):
   (`{{ ds }}`, `{{ ds_nodash }}`, `{{ data_interval_start }}`, `{{ data_interval_end }}`).
 - Fail fast, fail loudly: enforces staging source/contract tests prior to refreshing marts,
   and separates Tier-1 blocking accounting invariants from downstream break triage.
+- Operationalized AI Data Engineering Skills:
+  1. `profile` (`profile_raw_batch_and_dlq`): runs in parallel with `dbt_staging_layer` after raw load.
+  2. `contract` (`dbt_staging_layer` & `dbt_marts_layer`): enforces source and mart schema contracts.
+  3. `quality` (`audit_quality_readiness`): runs post-gates (`TriggerRule.ALL_DONE`) to log table readiness.
+  4. `reconcile` (`emit_break_triage_digest`): runs post-gates (`TriggerRule.ALL_SUCCESS`) to decompose variance.
+  5. `pr-review`: runs pre-merge in GitHub Actions CI before changes reach the Airflow scheduler.
 """
 
 from __future__ import annotations
@@ -47,13 +53,13 @@ DEFAULT_ARGS = {
 
 with DAG(
     dag_id="remitly_daily_reconciliation",
-    description="End-to-end idempotent remittance ingestion, multi-grain dbt marts, and Tier-1/Tier-2 parity gates.",
+    description="End-to-end idempotent remittance ingestion, contracted dbt marts, 5-skill diagnostics, and Power BI serving.",
     schedule="0 1 * * *",  # Daily at 01:00 UTC after 00:00 UTC settlement cutoff
     start_date=datetime(2026, 11, 16, tzinfo=timezone.utc),
     catchup=False,
     max_active_runs=1,
     default_args=DEFAULT_ARGS,
-    tags=["remitly", "reconciliation", "dbt", "ledger", "tier-1"],
+    tags=["remitly", "reconciliation", "dbt", "ledger", "tier-1", "powerbi"],
     doc_md=__doc__,
 ) as dag:
     ensure_warehouse_schemas = BashOperator(
@@ -79,9 +85,22 @@ with DAG(
         ),
     )
 
+    # [Skill: profile] Parallel read-only raw batch & DLQ quarantine audit (zero latency added to dbt build)
+    profile_raw_batch_and_dlq = BashOperator(
+        task_id="profile_raw_batch_and_dlq",
+        env=TASK_ENV,
+        bash_command=(
+            f"cd {PROJECT_ROOT} && "
+            f"{PYTHON_BIN} -m ai_triage_agent.triage_agent "
+            "--mode profile "
+            "--run-date '{{ ds }}'"
+        ),
+    )
+
+    # [Skill: contract — source & staging gates]
     with TaskGroup(
         group_id="dbt_staging_layer",
-        tooltip="Clean, deduplicate, and validate raw sources",
+        tooltip="Clean, deduplicate, and validate raw sources against source contracts",
     ) as staging_group:
         dbt_run_staging = BashOperator(
             task_id="dbt_run_staging",
@@ -105,9 +124,10 @@ with DAG(
 
         dbt_run_staging >> dbt_test_staging
 
+    # [Skill: contract — enforced mart schema contracts]
     with TaskGroup(
         group_id="dbt_marts_layer",
-        tooltip="Build Kimball facts and reconciliation audit marts",
+        tooltip="Build Kimball facts and reconciliation audit marts with enforced dbt contracts",
     ) as marts_group:
         dbt_run_marts = BashOperator(
             task_id="dbt_run_marts",
@@ -143,6 +163,20 @@ with DAG(
             ),
         )
 
+    # [Skill: quality] Runs even if a quality gate fails (ALL_DONE) to emit table readiness verdict
+    audit_quality_readiness = BashOperator(
+        task_id="audit_quality_readiness",
+        trigger_rule=TriggerRule.ALL_DONE,
+        env=TASK_ENV,
+        bash_command=(
+            f"cd {PROJECT_ROOT} && "
+            f"{PYTHON_BIN} -m ai_triage_agent.triage_agent "
+            "--mode quality "
+            "--run-date '{{ ds }}'"
+        ),
+    )
+
+    # [Skill: reconcile] Decomposes Tier-1/Tier-2 variance slices in marts.audit_recon_breaks
     emit_break_triage_digest = BashOperator(
         task_id="emit_break_triage_digest",
         trigger_rule=TriggerRule.ALL_SUCCESS,
@@ -150,15 +184,35 @@ with DAG(
         bash_command=(
             f"cd {PROJECT_ROOT} && "
             f"{PYTHON_BIN} -m ai_triage_agent.triage_agent "
+            "--mode reconcile "
             "--run-date '{{ ds }}'"
         ),
     )
 
-    (
-        ensure_warehouse_schemas
-        >> ingest_raw_remittance_batch
-        >> staging_group
-        >> marts_group
-        >> quality_gates_group
-        >> emit_break_triage_digest
+    # [Serving Layer: Power BI] Exports fresh read-only extracts when Tier-1 invariants pass
+    refresh_powerbi_serving_extracts = BashOperator(
+        task_id="refresh_powerbi_serving_extracts",
+        trigger_rule=TriggerRule.ALL_SUCCESS,
+        env=TASK_ENV,
+        bash_command=(
+            f"cd {PROJECT_ROOT} && "
+            f"{PYTHON_BIN} -m bi_serving.export_bi_extracts "
+            "--output-dir /tmp/remitly_bi_extracts"
+        ),
     )
+
+    # 1. Bootstrap -> Idempotent Raw Batch Ingestion
+    ensure_warehouse_schemas >> ingest_raw_remittance_batch
+
+    # 2. Parallel Fan-Out: Raw Profiling (Skill: profile) + Staging Contract Gates (Skill: contract)
+    ingest_raw_remittance_batch >> [profile_raw_batch_and_dlq, staging_group]
+
+    # 3. Staging -> Contracted Marts (Skill: contract) -> Tiered Quality Gates
+    staging_group >> marts_group >> quality_gates_group
+
+    # 4. Post-Gate Parallel Fan-Out: Quality Verdict, Break Reconcile & Power BI Serving Refresh
+    quality_gates_group >> [
+        audit_quality_readiness,
+        emit_break_triage_digest,
+        refresh_powerbi_serving_extracts,
+    ]

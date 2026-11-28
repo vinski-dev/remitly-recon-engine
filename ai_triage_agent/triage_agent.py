@@ -47,6 +47,25 @@ TOP_CRITICAL_SQL = text(
     """
 )
 
+RAW_PROFILE_SQL = text(
+    """
+    SELECT
+        (SELECT COUNT(*) FROM raw.payment_events) AS raw_payment_events_count,
+        (SELECT COUNT(DISTINCT event_id) FROM raw.payment_events) AS distinct_event_ids,
+        (SELECT COUNT(*) FROM raw.ledger_postings) AS raw_ledger_postings_count,
+        (SELECT COUNT(*) FROM raw.quarantine_records) AS dlq_quarantine_count
+    """
+)
+
+QUALITY_READINESS_SQL = text(
+    """
+    SELECT
+        (SELECT COUNT(*) FROM marts.audit_recon_breaks WHERE severity_tier = 'TIER_1_CRITICAL_BREAK') AS tier1_breaks,
+        (SELECT COUNT(*) FROM marts.mart_corridor_daily_health WHERE is_volume_spike_alert = TRUE) AS spike_alerts,
+        (SELECT COUNT(*) FROM raw.quarantine_records) AS quarantined_rows
+    """
+)
+
 
 def get_readonly_db_engine() -> Engine:
     """Create a PostgreSQL SQLAlchemy engine preferring read-only agent credentials."""
@@ -128,8 +147,73 @@ def emit_triage_digest(run_date: str, engine: Engine | None = None, top_n: int =
     return digest
 
 
+def emit_raw_profile_audit(run_date: str, engine: Engine | None = None) -> dict[str, Any]:
+    """Skill [profile]: Read-only raw batch & DLQ quarantine audit after ingestion."""
+    db_engine = engine or get_readonly_db_engine()
+    with db_engine.connect() as conn:
+        row = conn.execute(RAW_PROFILE_SQL).fetchone()
+
+    total_events = int(row[0]) if row else 0
+    distinct_events = int(row[1]) if row else 0
+    duplicate_retries = max(0, total_events - distinct_events)
+    ledger_lines = int(row[2]) if row else 0
+    dlq_count = int(row[3]) if row else 0
+
+    profile_summary = {
+        "run_date": run_date,
+        "raw_payment_events_count": total_events,
+        "duplicate_webhook_retries": duplicate_retries,
+        "raw_ledger_postings_count": ledger_lines,
+        "dlq_quarantine_count": dlq_count,
+    }
+    logger.info(
+        "RAW PROFILE AUDIT (%s): events=%d (duplicate_retries=%d) | ledger_lines=%d | dlq_quarantined=%d",
+        run_date,
+        total_events,
+        duplicate_retries,
+        ledger_lines,
+        dlq_count,
+    )
+    return profile_summary
+
+
+def emit_quality_readiness_verdict(run_date: str, engine: Engine | None = None) -> dict[str, Any]:
+    """Skill [quality]: Read-only table readiness verdict prior to BI consumption."""
+    db_engine = engine or get_readonly_db_engine()
+    with db_engine.connect() as conn:
+        row = conn.execute(QUALITY_READINESS_SQL).fetchone()
+
+    tier1_breaks = int(row[0]) if row else 0
+    spike_alerts = int(row[1]) if row else 0
+    quarantined_rows = int(row[2]) if row else 0
+
+    verdict = "USE_WITH_CARE" if tier1_breaks > 0 else "SAFE_TO_USE"
+    quality_summary = {
+        "run_date": run_date,
+        "verdict": verdict,
+        "tier1_breaks": tier1_breaks,
+        "corridor_spike_alerts": spike_alerts,
+        "quarantined_rows": quarantined_rows,
+    }
+    logger.info(
+        "QUALITY READINESS VERDICT (%s): verdict=%s | tier1_breaks=%d | corridor_spike_alerts=%d | quarantined_rows=%d",
+        run_date,
+        verdict,
+        tier1_breaks,
+        spike_alerts,
+        quarantined_rows,
+    )
+    return quality_summary
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Emit Remitly reconciliation break triage digest.")
+    parser = argparse.ArgumentParser(description="Emit Remitly reconciliation & quality skill digests.")
+    parser.add_argument(
+        "--mode",
+        choices=("reconcile", "profile", "quality"),
+        default="reconcile",
+        help="Diagnostic skill mode to execute (reconcile, profile, or quality).",
+    )
     parser.add_argument(
         "--run-date",
         required=True,
@@ -146,7 +230,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    emit_triage_digest(run_date=args.run_date, top_n=args.top_n)
+    if args.mode == "profile":
+        emit_raw_profile_audit(run_date=args.run_date)
+    elif args.mode == "quality":
+        emit_quality_readiness_verdict(run_date=args.run_date)
+    else:
+        emit_triage_digest(run_date=args.run_date, top_n=args.top_n)
     return 0
 
 
