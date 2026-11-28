@@ -41,6 +41,8 @@ def test_dag_enforces_determinism_and_governance_standards() -> None:
     # 3. Verify deterministic Airflow macro usage and required governance parameters
     assert "{{ ds }}" in source
     assert "{{ ds_nodash }}" in source
+    assert "ai_triage_agent.triage_agent" in source
+    assert "-c " not in source
     assert "catchup=False" in source
     assert '"retries":' in source
     assert '"retry_delay":' in source

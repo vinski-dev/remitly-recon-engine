@@ -121,7 +121,7 @@ with DAG(
 
     with TaskGroup(
         group_id="tiered_quality_gates",
-        tooltip="Blocking Tier-1 accounting invariants and penny-level settlement parity",
+        tooltip="Blocking Tier-1 accounting invariants and non-blocking settlement parity warning gate",
     ) as quality_gates_group:
         tier1_accounting_invariants = BashOperator(
             task_id="tier1_accounting_invariants",
@@ -145,23 +145,12 @@ with DAG(
 
     emit_break_triage_digest = BashOperator(
         task_id="emit_break_triage_digest",
-        trigger_rule=TriggerRule.ONE_FAILED,
+        trigger_rule=TriggerRule.ALL_SUCCESS,
         env=TASK_ENV,
         bash_command=(
             f"cd {PROJECT_ROOT} && "
-            f"{PYTHON_BIN} -c \""
-            "import logging; "
-            "from ingestion.load_raw_batches import get_db_engine; "
-            "from sqlalchemy import text; "
-            "logging.basicConfig(level=logging.WARNING); "
-            "eng = get_db_engine(); "
-            "with eng.connect() as conn: "
-            "    rows = conn.execute(text("
-            "        'SELECT severity_tier, reconciliation_status, COUNT(*), SUM(principal_variance_usd) "
-            "         FROM marts.audit_recon_breaks GROUP BY 1, 2 ORDER BY 1, 2'"
-            "    )).fetchall(); "
-            "logging.warning('RECON BREAK TRIAGE DIGEST ({{ ds }}): %s', rows)"
-            "\""
+            f"{PYTHON_BIN} -m ai_triage_agent.triage_agent "
+            "--run-date '{{ ds }}'"
         ),
     )
 
